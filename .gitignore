@@ -1,0 +1,14 @@
+# Build output
+/bin/
+/tmp/
+*.exe
+
+# Secrets / local env
+.env
+
+# IDE / editor
+.idea/
+.vscode/
+*.iml
+/.claude/
+/docs/
