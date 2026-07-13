@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Chat Bot</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0f172a; --panel:#1e293b; --accent:#6366f1; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; }
+  .wrap { margin:auto; width:100%; max-width:720px; padding:16px; display:flex; flex-direction:column; height:100vh; }
+  h1 { font-size:1.15rem; margin:8px 0 12px; }
+  .card { background:var(--panel); border-radius:12px; padding:16px; }
+  .row { display:flex; gap:8px; }
+  input, button, textarea { font:inherit; }
+  input, textarea { flex:1; padding:10px 12px; border-radius:8px; border:1px solid #334155; background:#0b1220; color:var(--text); }
+  button { padding:10px 16px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #log { flex:1; overflow-y:auto; padding:8px 0; display:flex; flex-direction:column; gap:10px; }
+  .msg { padding:10px 14px; border-radius:12px; max-width:80%; white-space:pre-wrap; line-height:1.4; }
+  .user { align-self:flex-end; background:var(--accent); color:#fff; }
+  .bot { align-self:flex-start; background:#334155; }
+  .muted { color:var(--muted); font-size:.85rem; }
+  .hidden { display:none; }
+  .tabs { display:flex; gap:8px; margin-bottom:10px; }
+  .tabs button { background:#334155; }
+  .tabs button.active { background:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 AI Chat Bot <span class="muted" id="who"></span></h1>
+
+  <div id="authView" class="card">
+    <div class="tabs">
+      <button id="tabLogin" class="active" onclick="setMode('login')">Login</button>
+      <button id="tabRegister" onclick="setMode('register')">Register</button>
+    </div>
+    <div class="row" style="margin-bottom:8px"><input id="username" placeholder="username" autocomplete="username"></div>
+    <div class="row" style="margin-bottom:8px"><input id="password" type="password" placeholder="password" autocomplete="current-password"></div>
+    <div class="row"><button id="authBtn" onclick="submitAuth()">Login</button></div>
+    <p class="muted" id="authMsg"></p>
+  </div>
+
+  <div id="chatView" class="hidden" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+    <div id="log"></div>
+    <div class="row">
+      <textarea id="input" rows="2" placeholder="Ask something..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send();}"></textarea>
+      <button id="sendBtn" onclick="send()">Send</button>
+    </div>
+    <p class="muted"><a href="#" onclick="logout();return false;" style="color:var(--muted)">Log out</a></p>
+  </div>
+</div>
+
+<script>
+let token = localStorage.getItem("token") || "";
+let mode = "login";
+
+function setMode(m) {
+  mode = m;
+  document.getElementById("tabLogin").classList.toggle("active", m === "login");
+  document.getElementById("tabRegister").classList.toggle("active", m === "register");
+  document.getElementById("authBtn").textContent = m === "login" ? "Login" : "Register";
+  document.getElementById("authMsg").textContent = "";
+}
+
+async function submitAuth() {
+  const username = document.getElementById("username").value.trim();
+  const password = document.getElementById("password").value;
+  const msg = document.getElementById("authMsg");
+  if (!username || !password) { msg.textContent = "Enter username and password."; return; }
+
+  if (mode === "register") {
+    const r = await fetch("/auth/register", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({username, password})
+    });
+    const d = await r.json();
+    if (!r.ok) { msg.textContent = d.detail || "Registration failed."; return; }
+    msg.textContent = "Registered. Logging in...";
+  }
+
+  const r = await fetch("/auth/login", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({username, password})
+  });
+  const d = await r.json();
+  if (!r.ok) { msg.textContent = d.detail || "Login failed."; return; }
+  token = d.access_token;
+  localStorage.setItem("token", token);
+  showChat(username);
+}
+
+function showChat(username) {
+  document.getElementById("authView").classList.add("hidden");
+  document.getElementById("chatView").classList.remove("hidden");
+  document.getElementById("who").textContent = username ? "· " + username : "";
+}
+
+function logout() {
+  token = ""; localStorage.removeItem("token");
+  document.getElementById("chatView").classList.add("hidden");
+  document.getElementById("authView").classList.remove("hidden");
+  document.getElementById("log").innerHTML = "";
+}
+
+function addMsg(text, cls) {
+  const el = document.createElement("div");
+  el.className = "msg " + cls;
+  el.textContent = text;
+  const log = document.getElementById("log");
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+async function send() {
+  const input = document.getElementById("input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  addMsg(text, "user");
+  const btn = document.getElementById("sendBtn");
+  btn.disabled = true;
+  const pending = addMsg("…", "bot");
+  try {
+    const r = await fetch("/chat", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
+      body: JSON.stringify({message: text})
+    });
+    if (r.status === 401) { pending.textContent = "Session expired. Please log in again."; logout(); return; }
+    const d = await r.json();
+    pending.textContent = r.ok ? d.response : (d.detail || "Error");
+  } catch (e) {
+    pending.textContent = "Network error.";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+if (token) showChat("");
+</script>
+</body>
+</html>
