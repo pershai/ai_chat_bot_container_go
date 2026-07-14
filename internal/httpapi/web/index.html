@@ -55,6 +55,7 @@
 <script>
 let token = localStorage.getItem("token") || "";
 let mode = "login";
+let conversationId = null;   // active conversation; created lazily on first message
 
 function setMode(m) {
   mode = m;
@@ -98,10 +99,28 @@ function showChat(username) {
 }
 
 function logout() {
-  token = ""; localStorage.removeItem("token");
+  token = ""; conversationId = null; localStorage.removeItem("token");
   document.getElementById("chatView").classList.add("hidden");
   document.getElementById("authView").classList.remove("hidden");
   document.getElementById("log").innerHTML = "";
+}
+
+// ensureConversation lazily creates a conversation on the first message so the
+// backend loads history (memory) and only greets on the true first turn.
+// Returns the conversation id, or null if creation failed.
+async function ensureConversation(firstMessage) {
+  if (conversationId) return conversationId;
+  const title = firstMessage.length > 40 ? firstMessage.slice(0, 40) + "…" : firstMessage;
+  const r = await fetch("/conversations", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
+    body: JSON.stringify({title})
+  });
+  if (r.status === 401) { logout(); return null; }
+  if (!r.ok) return null;
+  const d = await r.json();
+  conversationId = d.id;
+  return conversationId;
 }
 
 function addMsg(text, cls) {
@@ -124,10 +143,13 @@ async function send() {
   btn.disabled = true;
   const pending = addMsg("…", "bot");
   try {
+    const cid = await ensureConversation(text);
+    if (!token) { pending.textContent = "Session expired. Please log in again."; return; }
+    const body = cid ? {message: text, conversation_id: cid} : {message: text};
     const r = await fetch("/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json", "Authorization": "Bearer " + token},
-      body: JSON.stringify({message: text})
+      body: JSON.stringify(body)
     });
     if (r.status === 401) { pending.textContent = "Session expired. Please log in again."; logout(); return; }
     const d = await r.json();
