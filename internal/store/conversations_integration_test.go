@@ -12,12 +12,17 @@ import (
 )
 
 // testStore connects to the database in TEST_DATABASE_URL, migrates it and
-// skips the test when the variable is not set. Point it at a throwaway
+// skips the test when the variable is not set. Under CI (CI is set, as GitHub
+// Actions does) a missing database fails the test instead: a skip there would
+// pass the build without running these tests. Point it at a throwaway
 // database: the tests insert rows.
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_DATABASE_URL not set: CI must run the store integration tests")
+		}
 		t.Skip("TEST_DATABASE_URL not set")
 	}
 	ctx := context.Background()

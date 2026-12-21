@@ -49,7 +49,7 @@ func TestHandleRegister(t *testing.T) {
 			log := slog.New(slog.DiscardHandler)
 			router := New(auth.NewService(registerUsers{createErr: tt.createErr}, "test-secret"), nil, nil, log, time.Minute).Router()
 
-			req := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"username":"alice","password":"pw"}`))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/register", strings.NewReader(`{"username":"alice","password":"pw"}`))
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 

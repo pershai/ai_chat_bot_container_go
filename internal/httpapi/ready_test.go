@@ -56,7 +56,7 @@ func TestHandleReady(t *testing.T) {
 			router := New(nil, nil, nil, slog.New(slog.DiscardHandler), time.Minute, tt.checks...).Router()
 
 			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+			router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf("status = %d, want %d (body %s)", rec.Code, tt.wantStatus, rec.Body)

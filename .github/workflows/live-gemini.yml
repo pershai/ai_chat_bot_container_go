@@ -1,0 +1,42 @@
+name: Live Gemini check
+
+# One knowledge base tool round trip against the real Gemini API
+# (internal/agent TestLive_KnowledgeBaseTool). It guards the thought signature
+# workaround in internal/gemini, so it runs when dependencies or that package
+# change, and on demand. Needs the repository secret GEMINI_API_KEY; the model
+# comes from the repository variable LLM_MODEL_NAME when set.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - go.mod
+      - go.sum
+      - internal/gemini/**
+      - .github/workflows/live-gemini.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Tool round trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: TestLive_KnowledgeBaseTool
+        env:
+          GEMINI_LIVE_TEST: "1"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_MODEL_NAME: ${{ vars.LLM_MODEL_NAME || 'gemini-flash-lite-latest' }}
+        run: go test -count=1 -run TestLive -v ./internal/agent/

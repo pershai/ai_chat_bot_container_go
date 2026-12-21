@@ -91,13 +91,15 @@ func TestSignatureTransport(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			next := &recordingTransport{}
-			req, err := http.NewRequest(http.MethodPost, "https://example.test"+tt.path, strings.NewReader(tt.body))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.test"+tt.path, strings.NewReader(tt.body))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := (signatureTransport{next: next}).RoundTrip(req); err != nil {
+			resp, err := (signatureTransport{next: next}).RoundTrip(req)
+			if err != nil {
 				t.Fatalf("RoundTrip: %v", err)
 			}
+			_ = resp.Body.Close()
 
 			if next.contentLength != int64(len(next.body)) {
 				t.Errorf("ContentLength = %d, body has %d bytes", next.contentLength, len(next.body))

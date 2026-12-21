@@ -1,5 +1,7 @@
 # AI Chat Bot Container
 
+[![CI](https://github.com/pershai/ai_chat_bot_container_go/actions/workflows/ci.yml/badge.svg)](https://github.com/pershai/ai_chat_bot_container_go/actions/workflows/ci.yml)
+
 A production-oriented AI chatbot written in Go on top of
 [microsoft/agent-framework-go](https://github.com/microsoft/agent-framework-go)
 (MAF-Go). It ships as a single static binary in a distroless container.
@@ -80,6 +82,20 @@ or genai:
 ```bash
 GEMINI_LIVE_TEST=1 GEMINI_API_KEY=... go test -run TestLive ./internal/agent/
 ```
+
+## CI
+
+GitHub Actions ([.github/workflows](.github/workflows)):
+
+- **CI** runs on every pull request, on pushes to `main` and weekly:
+  - `go mod tidy -diff` and golangci-lint (gofmt, goimports, vet and the linters in `.golangci.yml`);
+  - `go test -race` with a Postgres service, so the store integration tests run (under CI they fail instead of skipping without a database);
+  - govulncheck;
+  - a Docker build, checking that the image starts.
+- **Live Gemini check** runs the knowledge base tool against the real API when
+  `go.mod`, `go.sum` or `internal/gemini` change, and on demand. It needs the
+  repository secret `GEMINI_API_KEY`; the variable `LLM_MODEL_NAME` overrides
+  the model.
 
 ## Configuration
 

@@ -38,7 +38,7 @@ func TestErrorResponsesAreNotCached(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, strings.NewReader(tt.body))
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
 

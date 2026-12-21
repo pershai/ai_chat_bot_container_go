@@ -1,0 +1,36 @@
+# golangci-lint v2 configuration. Run: golangci-lint run (make lint).
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck, unused
+  default: standard
+  enable:
+    - bodyclose     # HTTP response bodies are closed
+    - errorlint     # errors compared with errors.Is/As, wrapped with %w
+    - gosec         # security problems
+    - misspell
+    - nilerr        # returns nil after checking err != nil
+    - noctx         # HTTP requests and DB queries carry a context
+    - rowserrcheck  # rows.Err() is checked
+    - sqlclosecheck # rows and statements are closed
+    - unconvert     # needless type conversions
+  exclusions:
+    presets:
+      - std-error-handling # unchecked Close/Flush/print errors
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  # Show every finding, not the first few of each kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0

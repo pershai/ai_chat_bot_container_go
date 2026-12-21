@@ -74,7 +74,7 @@ func TestHandleChat_ConversationOwnership(t *testing.T) {
 			t.Fatalf("CreateAccessToken: %v", err)
 		}
 		body := fmt.Sprintf(`{"message":"hello","conversation_id":%d}`, convID)
-		req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/chat", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -159,7 +159,7 @@ func TestHandleChat_Deadline(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateAccessToken: %v", err)
 			}
-			req := httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(`{"message":"hello","conversation_id":7}`))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/chat", strings.NewReader(`{"message":"hello","conversation_id":7}`))
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
 
