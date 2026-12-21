@@ -13,6 +13,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # Every job uses the latest patch release of this Go version, like the
+  # golang:1.27 image the Dockerfile builds with. go.mod's "go 1.27.0" is only
+  # the minimum: taken literally it gives go1.27.0 and its standard library
+  # vulnerabilities. Keep the minor version in step with go.mod and Dockerfile.
+  GO_VERSION: "1.27"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -27,14 +34,16 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
 
       - name: go.mod and go.sum are tidy
         run: go mod tidy -diff
 
       # gofmt, goimports and the linters in .golangci.yml (go vet included).
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v10
+        # Exact tag: the action publishes no floating v10 tag yet.
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
 
@@ -65,7 +74,8 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
 
       - name: go test -race
         run: go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./...
@@ -88,7 +98,8 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
 
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
