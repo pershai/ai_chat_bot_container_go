@@ -24,9 +24,13 @@ type API struct {
 	auth        *auth.Service
 	chat        *chat.Service
 	store       *store.Store
+	docs        Documents
 	log         *slog.Logger
 	chatTimeout time.Duration
 	checks      []ReadyCheck
+	// uploadSlots caps uploads in flight across the service: each one holds
+	// its file, text and vectors in memory.
+	uploadSlots chan struct{}
 }
 
 // ReadyCheck is a dependency that /readyz reports on.
@@ -41,7 +45,14 @@ type ReadyCheck struct {
 // reports on.
 func New(a *auth.Service, c *chat.Service, s *store.Store, log *slog.Logger,
 	chatTimeout time.Duration, checks ...ReadyCheck) *API {
-	return &API{auth: a, chat: c, store: s, log: log, chatTimeout: chatTimeout, checks: checks}
+	return &API{auth: a, chat: c, store: s, log: log, chatTimeout: chatTimeout, checks: checks,
+		uploadSlots: make(chan struct{}, maxConcurrentUploads)}
+}
+
+// WithDocuments enables the /documents routes.
+func (api *API) WithDocuments(d Documents) *API {
+	api.docs = d
+	return api
 }
 
 // Router builds the http.Handler with all routes and middleware wired up.
@@ -63,6 +74,9 @@ func (api *API) Router() http.Handler {
 	mux.Handle("POST /conversations", guard(http.HandlerFunc(api.handleCreateConversation)))
 	mux.Handle("GET /conversations/{id}", guard(http.HandlerFunc(api.handleGetConversation)))
 	mux.Handle("DELETE /conversations/{id}", guard(http.HandlerFunc(api.handleDeleteConversation)))
+	mux.Handle("POST /documents", guard(http.HandlerFunc(api.handleUploadDocument)))
+	mux.Handle("GET /documents", guard(http.HandlerFunc(api.handleListDocuments)))
+	mux.Handle("DELETE /documents/{id}", guard(http.HandlerFunc(api.handleDeleteDocument)))
 
 	return api.logRequests(mux)
 }
@@ -97,6 +111,10 @@ func (w *statusWriter) WriteHeader(code int) {
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController reach the connection behind the
+// wrapper: the upload handler sets its own read and write deadlines through it.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (api *API) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "AI Chat Bot is running"})

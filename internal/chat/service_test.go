@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/pershai/ai_chat_bot_container_go/internal/agent"
 	"github.com/pershai/ai_chat_bot_container_go/internal/guard"
@@ -22,6 +23,9 @@ type fakeStore struct {
 	addErr      error
 	historyRead []int64 // conversation ids whose messages were read
 	added       []models.Message
+	docCount    int
+	docsVersion int64
+	statsErr    error
 }
 
 func (f *fakeStore) GetConversation(_ context.Context, id, userID int64) (*models.Conversation, error) {
@@ -40,7 +44,9 @@ func (f *fakeStore) GetMessages(_ context.Context, conversationID int64) ([]mode
 	return f.messages[conversationID], nil
 }
 
-func (f *fakeStore) CountDocuments(context.Context, int64) (int, error) { return 0, nil }
+func (f *fakeStore) DocumentStats(context.Context, int64) (int, int64, error) {
+	return f.docCount, f.docsVersion, f.statsErr
+}
 
 func (f *fakeStore) AddExchange(_ context.Context, conversationID int64, userContent, assistantContent string) error {
 	if f.addErr != nil {
@@ -238,4 +244,65 @@ func TestProcess_SaveExchange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fakeCache records reads and writes.
+type fakeCache struct {
+	entries map[string]string
+	gets    int
+	sets    int
+}
+
+func (c *fakeCache) Get(_ context.Context, key string) (string, bool) {
+	c.gets++
+	v, ok := c.entries[key]
+	return v, ok
+}
+
+func (c *fakeCache) Set(_ context.Context, key, value string, _ time.Duration) error {
+	c.sets++
+	c.entries[key] = value
+	return nil
+}
+
+func TestProcess_CacheFollowsDocuments(t *testing.T) {
+	ask := func(svc *Service) {
+		t.Helper()
+		if _, err := svc.Process(context.Background(), Request{Message: "what is the retry policy?", UserID: 1}); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+	}
+
+	t.Run("same documents: the second answer comes from the cache", func(t *testing.T) {
+		st, runner, c := &fakeStore{docsVersion: 3}, &fakeRunner{}, &fakeCache{entries: map[string]string{}}
+		svc := NewService(runner, st, c, guard.NewDefault(guard.Config{}), slog.New(slog.DiscardHandler))
+		ask(svc)
+		ask(svc)
+		if runner.calls != 1 {
+			t.Errorf("agent runs = %d, want 1", runner.calls)
+		}
+	})
+
+	t.Run("a document uploaded or deleted in between: the agent answers again", func(t *testing.T) {
+		st, runner, c := &fakeStore{docsVersion: 3}, &fakeRunner{}, &fakeCache{entries: map[string]string{}}
+		svc := NewService(runner, st, c, guard.NewDefault(guard.Config{}), slog.New(slog.DiscardHandler))
+		ask(svc)
+		st.docsVersion = 4
+		ask(svc)
+		if runner.calls != 2 {
+			t.Errorf("agent runs = %d, want 2: the cached answer predates the upload", runner.calls)
+		}
+	})
+
+	t.Run("documents unknown: no cache read or write", func(t *testing.T) {
+		st, runner, c := &fakeStore{statsErr: errors.New("db down")}, &fakeRunner{}, &fakeCache{entries: map[string]string{}}
+		svc := NewService(runner, st, c, guard.NewDefault(guard.Config{}), slog.New(slog.DiscardHandler))
+		ask(svc)
+		if c.gets != 0 || c.sets != 0 {
+			t.Errorf("cache gets = %d, sets = %d; want 0, 0", c.gets, c.sets)
+		}
+		if runner.calls != 1 {
+			t.Errorf("agent runs = %d, want 1", runner.calls)
+		}
+	})
 }

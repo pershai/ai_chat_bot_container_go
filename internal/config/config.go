@@ -33,6 +33,11 @@ type Config struct {
 	QdrantCollectionName string
 	RAGTopK              int
 
+	// DocumentMaxChunks limits the chunks of one uploaded document
+	// (DOCUMENT_MAX_CHUNKS). 0, when unset or not a number, leaves the
+	// default to ingest.NewService.
+	DocumentMaxChunks int
+
 	// Internet search (optional)
 	SerpAPIKey string
 
@@ -66,6 +71,7 @@ func Load() (*Config, error) {
 		QdrantAPIKey:         os.Getenv("QDRANT_API_KEY"),
 		QdrantCollectionName: getenv("QDRANT_COLLECTION_NAME", "documents"),
 		RAGTopK:              getenvInt("RAG_TOP_K", 3),
+		DocumentMaxChunks:    getenvInt("DOCUMENT_MAX_CHUNKS", 0),
 		SerpAPIKey:           os.Getenv("SERPAPI_API_KEY"),
 		DatabaseURL:          databaseURL(),
 		RedisAddr:            redisAddr(),

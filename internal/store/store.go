@@ -89,6 +89,24 @@ CREATE TABLE IF NOT EXISTS documents (
     upload_date TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_documents_user_id ON documents (user_id);
+
+-- Document upload. Rows that exist before this point (written by the Python
+-- version) become 'ready' through the default and keep content_hash NULL,
+-- which marks them legacy: their chunks carry no document id.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ready'
+    CHECK (status IN ('indexing', 'ready', 'failed'));
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_hash TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS size_bytes BIGINT;
+-- One live copy of the same content per user; a failed upload does not block
+-- a retry. NULL hashes (legacy rows) never conflict.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_user_hash
+    ON documents (user_id, content_hash) WHERE status <> 'failed';
+-- The sweep looks for indexing and failed rows only.
+CREATE INDEX IF NOT EXISTS idx_documents_status_date
+    ON documents (status, upload_date) WHERE status <> 'ready';
+-- Incremented whenever the user's set of ready documents changes; part of
+-- the chat cache key, so a cached answer never outlives an upload or delete.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS docs_version BIGINT NOT NULL DEFAULT 0;
 `
 	if _, err := s.pool.Exec(ctx, schema); err != nil {
 		return fmt.Errorf("run migrations: %w", err)

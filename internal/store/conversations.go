@@ -122,13 +122,3 @@ func (s *Store) GetMessages(ctx context.Context, conversationID int64) ([]models
 	}
 	return out, rows.Err()
 }
-
-// CountDocuments returns how many documents a user has ingested.
-func (s *Store) CountDocuments(ctx context.Context, userID int64) (int, error) {
-	const q = `SELECT count(*) FROM documents WHERE user_id = $1`
-	var n int
-	if err := s.pool.QueryRow(ctx, q, userID).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count documents: %w", err)
-	}
-	return n, nil
-}

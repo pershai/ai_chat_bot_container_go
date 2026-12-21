@@ -35,3 +35,31 @@ func TestLoad_ChatTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_DocumentMaxChunks(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string // "" leaves DOCUMENT_MAX_CHUNKS empty
+		want  int    // 0: not set, ingest applies its default
+	}{
+		{name: "not set", value: "", want: 0},
+		{name: "number", value: "400", want: 400},
+		{name: "not a number", value: "lots", want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GEMINI_API_KEY", "key")
+			t.Setenv("JWT_SECRET_KEY", "secret")
+			t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+			t.Setenv("DOCUMENT_MAX_CHUNKS", tt.value)
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.DocumentMaxChunks != tt.want {
+				t.Errorf("DocumentMaxChunks = %d, want %d", cfg.DocumentMaxChunks, tt.want)
+			}
+		})
+	}
+}

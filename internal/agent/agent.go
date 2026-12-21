@@ -123,8 +123,8 @@ type searchResult struct {
 func (b *Builder) searchTool(userID int64) tool.Tool {
 	return functool.MustNew(functool.Config{
 		Name: searchToolName,
-		Description: "Search the user's uploaded documents. Returns the matching passages with the filename " +
-			"each comes from; an empty list means nothing matched.",
+		Description: "Search the user's uploaded documents. Returns the matching passages, each with its source " +
+			"(the filename, and the page for PDFs); an empty list means nothing matched.",
 	}, func(ctx context.Context, args searchArgs) (searchResult, error) {
 		results, err := b.search.Search(ctx, args.Query, userID, b.cfg.RAGTopK, true)
 		if err != nil {

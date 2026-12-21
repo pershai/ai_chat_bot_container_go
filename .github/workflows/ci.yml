@@ -65,10 +65,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      # The image has no curl or wget for a health command: the "Wait for
+      # Qdrant" step below polls it from the runner instead. Pinned to the
+      # version the document upload was tested against.
+      qdrant:
+        image: qdrant/qdrant:v1.16.1
+        ports:
+          - 6333:6333
     env:
-      # Throwaway database of this job. With CI set, the store tests fail
-      # instead of skipping when it is missing.
+      # Throwaway database and vector store of this job. With CI set, the
+      # integration tests fail instead of skipping when either is missing.
       TEST_DATABASE_URL: postgres://test:test@localhost:5432/test?sslmode=disable
+      QDRANT_TEST_URL: http://localhost:6333
     steps:
       - uses: actions/checkout@v7
 
@@ -76,6 +84,15 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
+
+      - name: Wait for Qdrant
+        run: |
+          for _ in $(seq 30); do
+            curl -fsS http://localhost:6333/readyz && exit 0
+            sleep 2
+          done
+          echo "Qdrant did not become ready"
+          exit 1
 
       - name: go test -race
         run: go test -race -count=1 -coverprofile=coverage.out -covermode=atomic ./...

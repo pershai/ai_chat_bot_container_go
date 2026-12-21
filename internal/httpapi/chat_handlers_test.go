@@ -51,7 +51,9 @@ func (f fakeConversations) GetMessages(context.Context, int64) ([]models.Message
 	return []models.Message{{Role: models.RoleUser, Content: "alice's secret"}}, nil
 }
 
-func (f fakeConversations) CountDocuments(context.Context, int64) (int, error) { return 0, nil }
+func (f fakeConversations) DocumentStats(context.Context, int64) (int, int64, error) {
+	return 0, 0, nil
+}
 
 func (f fakeConversations) AddExchange(context.Context, int64, string, string) error { return nil }
 

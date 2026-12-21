@@ -16,9 +16,10 @@ import (
 
 // TestLive_KnowledgeBaseTool runs one tool round trip against the real Gemini
 // API: the model has to call search_knowledge_base and answer from the passage
-// it gets. It guards the thought signature workaround in internal/gemini; run
-// it after every MAF-Go or genai update. It costs a few model calls, so it is
-// skipped unless GEMINI_LIVE_TEST=1.
+// it gets, citing the passage's source with its PDF page. It guards the
+// thought signature workaround in internal/gemini; run it after every MAF-Go or
+// genai update and after changing the prompts. It costs a few model calls, so
+// it is skipped unless GEMINI_LIVE_TEST=1.
 func TestLive_KnowledgeBaseTool(t *testing.T) {
 	if os.Getenv("GEMINI_LIVE_TEST") != "1" {
 		t.Skip("set GEMINI_LIVE_TEST=1 and GEMINI_API_KEY to call the live Gemini API")
@@ -36,8 +37,9 @@ func TestLive_KnowledgeBaseTool(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 	search := &fakeSearch{results: []rag.SearchResult{{Document: rag.Document{
-		Content:  "Retries stop after five attempts.",
-		Metadata: map[string]any{"filename": "retry-policy.md"},
+		Content: "Retries stop after five attempts.",
+		// As Qdrant's JSON decodes it: numbers are float64.
+		Metadata: map[string]any{"filename": "retry-policy.pdf", "page": float64(2)},
 	}}}}
 	b := NewBuilder(client, search, &config.Config{LLMModelName: model, RAGTopK: 3}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
@@ -52,5 +54,8 @@ func TestLive_KnowledgeBaseTool(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(got), "five") && !strings.Contains(got, "5") {
 		t.Errorf("answer does not use the passage (five attempts): %q", got)
+	}
+	if !strings.Contains(got, "retry-policy.pdf p.2") {
+		t.Errorf("answer does not cite the source with its page (retry-policy.pdf p.2): %q", got)
 	}
 }

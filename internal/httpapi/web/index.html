@@ -25,6 +25,13 @@
   .tabs { display:flex; gap:8px; margin-bottom:10px; }
   .tabs button { background:#334155; }
   .tabs button.active { background:var(--accent); }
+  details.docs { margin-bottom:10px; padding:10px 16px; }
+  details.docs summary { cursor:pointer; color:var(--muted); }
+  #docList { list-style:none; padding:0; margin:8px 0; display:flex; flex-direction:column; gap:6px; max-height:180px; overflow-y:auto; }
+  #docList li { display:flex; align-items:center; gap:8px; background:#0b1220; border-radius:8px; padding:6px 10px; }
+  #docList .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #docList button { padding:4px 10px; background:#475569; }
+  #docMsg { margin:8px 0 0; }
 </style>
 </head>
 <body>
@@ -43,6 +50,15 @@
   </div>
 
   <div id="chatView" class="hidden" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+    <details id="docsPanel" class="docs card" ontoggle="if (this.open) loadDocs()">
+      <summary>Documents <span id="docCount"></span></summary>
+      <ul id="docList"></ul>
+      <div class="row">
+        <input id="docFile" type="file" accept=".pdf,.txt,.md">
+        <button id="uploadBtn" onclick="uploadDoc()">Upload</button>
+      </div>
+      <p class="muted" id="docMsg">PDF, TXT or Markdown, up to 10 MB. The bot searches them when it answers.</p>
+    </details>
     <div id="log"></div>
     <div class="row">
       <textarea id="input" rows="2" placeholder="Ask something..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send();}"></textarea>
@@ -96,6 +112,7 @@ function showChat(username) {
   document.getElementById("authView").classList.add("hidden");
   document.getElementById("chatView").classList.remove("hidden");
   document.getElementById("who").textContent = username ? "· " + username : "";
+  loadDocs();
 }
 
 function logout() {
@@ -103,6 +120,113 @@ function logout() {
   document.getElementById("chatView").classList.add("hidden");
   document.getElementById("authView").classList.remove("hidden");
   document.getElementById("log").innerHTML = "";
+  document.getElementById("docList").replaceChildren();
+  document.getElementById("docCount").textContent = "";
+  document.getElementById("docsPanel").open = false;
+}
+
+const maxFileBytes = 10 * 1024 * 1024;   // the server's limit (ingest.MaxFileBytes)
+
+function authHeaders() { return {"Authorization": "Bearer " + token}; }
+function setDocMsg(text) { document.getElementById("docMsg").textContent = text; }
+function formatDate(s) { return new Date(s).toLocaleDateString(); }
+
+// readBody returns the JSON body, or {} when there is none (204, or an error
+// page from a proxy).
+async function readBody(r) {
+  try { return await r.json(); } catch (e) { return {}; }
+}
+
+async function loadDocs() {
+  try {
+    const r = await fetch("/documents", {headers: authHeaders()});
+    if (r.status === 401) { logout(); return; }
+    const d = await readBody(r);
+    if (!r.ok) { setDocMsg(d.detail || "Could not load documents."); return; }
+    renderDocs(d);
+  } catch (e) {
+    setDocMsg("Network error.");
+  }
+}
+
+// renderDocs builds the list with textContent only: file names come from users.
+function renderDocs(docs) {
+  const list = document.getElementById("docList");
+  list.replaceChildren();
+  document.getElementById("docCount").textContent = "(" + docs.length + ")";
+  for (const doc of docs) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = doc.filename;
+    name.title = doc.filename;
+    const meta = document.createElement("span");
+    meta.className = "muted";
+    meta.textContent = doc.chunk_count + " chunks · " + formatDate(doc.upload_date);
+    li.append(name, meta);
+    if (doc.legacy) {
+      const tag = document.createElement("span");
+      tag.className = "muted";
+      tag.textContent = "legacy";
+      tag.title = "Uploaded by the previous version: searchable, but it cannot be deleted here.";
+      li.append(tag);
+    } else {
+      const del = document.createElement("button");
+      del.textContent = "Delete";
+      del.onclick = () => deleteDoc(doc, del);
+      li.append(del);
+    }
+    list.append(li);
+  }
+}
+
+async function uploadDoc() {
+  const input = document.getElementById("docFile");
+  const file = input.files[0];
+  if (!file) { setDocMsg("Choose a file first."); return; }
+  if (file.size > maxFileBytes) { setDocMsg(file.name + " is larger than 10 MB."); return; }
+  const btn = document.getElementById("uploadBtn");
+  btn.disabled = true;
+  setDocMsg("Uploading and indexing " + file.name + "… this can take a minute.");
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const r = await fetch("/documents", {method: "POST", headers: authHeaders(), body: form});
+    if (r.status === 401) { logout(); return; }
+    const d = await readBody(r);
+    if (r.ok) {
+      setDocMsg("Indexed " + d.filename + ": " + d.chunk_count + " chunks.");
+      input.value = "";
+      await loadDocs();
+    } else if (r.status === 409 && d.document) {
+      setDocMsg("This file is already uploaded as " + d.document.filename + " (" + formatDate(d.document.upload_date) + ").");
+    } else {
+      setDocMsg(d.detail || ("Upload failed (" + r.status + ")."));
+    }
+  } catch (e) {
+    setDocMsg("Network error.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteDoc(doc, btn) {
+  if (!confirm("Delete " + doc.filename + "? The bot will no longer find it.")) return;
+  btn.disabled = true;
+  try {
+    const r = await fetch("/documents/" + doc.id, {method: "DELETE", headers: authHeaders()});
+    if (r.status === 401) { logout(); return; }
+    if (r.status === 204) {
+      setDocMsg("Deleted " + doc.filename + ".");
+    } else {
+      const d = await readBody(r);
+      setDocMsg(d.detail || ("Delete failed (" + r.status + ")."));
+    }
+    await loadDocs();
+  } catch (e) {
+    setDocMsg("Network error.");
+    btn.disabled = false;
+  }
 }
 
 // ensureConversation lazily creates a conversation on the first message so the

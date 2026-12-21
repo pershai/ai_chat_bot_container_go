@@ -36,7 +36,23 @@ type Document struct {
 	FileType   string    `json:"file_type"`
 	ChunkCount int       `json:"chunk_count"`
 	UploadDate time.Time `json:"upload_date"`
+	// Legacy marks a document uploaded by the previous (Python) version: its
+	// chunks carry no document id, so it can be searched but not deleted.
+	Legacy bool `json:"legacy"`
+
+	Status      string `json:"-"` // DocumentIndexing, DocumentReady or DocumentFailed
+	ContentHash string `json:"-"` // hex sha256 of the file; empty for legacy rows
+	SizeBytes   int64  `json:"-"`
 }
+
+// Document statuses. Only ready documents are listed, counted and searchable
+// by design; indexing and failed rows belong to an upload in progress or to
+// one being cleaned up.
+const (
+	DocumentIndexing = "indexing"
+	DocumentReady    = "ready"
+	DocumentFailed   = "failed"
+)
 
 // Message roles.
 const (
