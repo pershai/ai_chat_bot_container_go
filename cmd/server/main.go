@@ -21,12 +21,12 @@ import (
 	"github.com/pershai/ai_chat_bot_container_go/internal/chat"
 	"github.com/pershai/ai_chat_bot_container_go/internal/config"
 	"github.com/pershai/ai_chat_bot_container_go/internal/embeddings"
+	"github.com/pershai/ai_chat_bot_container_go/internal/gemini"
 	"github.com/pershai/ai_chat_bot_container_go/internal/guard"
 	"github.com/pershai/ai_chat_bot_container_go/internal/httpapi"
 	"github.com/pershai/ai_chat_bot_container_go/internal/logging"
 	"github.com/pershai/ai_chat_bot_container_go/internal/rag"
 	"github.com/pershai/ai_chat_bot_container_go/internal/store"
-	"google.golang.org/genai"
 )
 
 func main() {
@@ -62,10 +62,7 @@ func run() error {
 	defer func() { _ = cch.Close() }()
 
 	// Gemini client (shared by the LLM agent and the embedder).
-	gclient, err := genai.NewClient(ctx, &genai.ClientConfig{
-		APIKey:  cfg.GeminiAPIKey,
-		Backend: genai.BackendGeminiAPI,
-	})
+	gclient, err := gemini.NewClient(ctx, gemini.Config{APIKey: cfg.GeminiAPIKey})
 	if err != nil {
 		return fmt.Errorf("init gemini client: %w", err)
 	}
@@ -73,13 +70,16 @@ func run() error {
 	// Embeddings + Qdrant + hybrid search.
 	embedder := embeddings.New(gclient, cfg.EmbeddingModelName)
 	qdrant := rag.NewQdrant(cfg.QdrantURL, cfg.QdrantAPIKey, cfg.QdrantCollectionName)
-	if dim, err := embedder.Dimension(ctx); err != nil {
+	// Bounded, so a stalled Gemini or Qdrant can't hold up startup.
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 30*time.Second)
+	if dim, err := embedder.Dimension(probeCtx); err != nil {
 		log.Warn("could not probe embedding dimension; skipping Qdrant collection setup", "error", err)
-	} else if err := qdrant.EnsureCollection(ctx, dim); err != nil {
+	} else if err := qdrant.EnsureCollection(probeCtx, dim); err != nil {
 		log.Warn("could not ensure Qdrant collection", "error", err, "dim", dim)
 	} else {
 		log.Info("qdrant collection ready", "dim", dim)
 	}
+	cancelProbe()
 	search := rag.NewHybridSearch(qdrant, embedder, log)
 
 	// Agent + services.
@@ -88,12 +88,22 @@ func run() error {
 	chatSvc := chat.NewService(builder, st, cch, scanner, log)
 	authSvc := auth.NewService(st, cfg.JWTSecretKey)
 
-	api := httpapi.New(authSvc, chatSvc, st, log)
+	// Postgres is required: without it nothing works. Without Redis the
+	// cache is skipped, without Qdrant answers come without documents.
+	api := httpapi.New(authSvc, chatSvc, st, log, cfg.ChatTimeout,
+		httpapi.ReadyCheck{Name: "postgres", Ping: st.Ping, Required: true},
+		httpapi.ReadyCheck{Name: "redis", Ping: cch.Ping},
+		httpapi.ReadyCheck{Name: "qdrant", Ping: qdrant.Ping},
+	)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.AppHost, cfg.AppPort),
 		Handler:           api.Router(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// Longer than the /chat budget, so a timed-out chat still gets its 504.
+		WriteTimeout: cfg.ChatTimeout + 15*time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 
 	// Graceful shutdown.

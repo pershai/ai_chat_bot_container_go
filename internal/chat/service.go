@@ -4,6 +4,8 @@ package chat
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -16,19 +18,44 @@ import (
 
 const cacheTTL = time.Hour
 
+// ErrConversationNotFound is returned when the requested conversation does not
+// exist or belongs to another user. Both cases give the same error, so
+// conversation ids can't be probed.
+var ErrConversationNotFound = errors.New("conversation not found")
+
+// AgentRunner runs one agent turn. *agent.Builder satisfies it.
+type AgentRunner interface {
+	Run(ctx context.Context, userID int64, userMessage string, history []agent.Turn,
+		botCfg agent.BotConfig, cc agent.ConversationContext) (string, error)
+}
+
+// ConversationStore is the persistence surface the chat pipeline needs.
+// *store.Store satisfies it.
+type ConversationStore interface {
+	GetConversation(ctx context.Context, id, userID int64) (*models.Conversation, error)
+	GetMessages(ctx context.Context, conversationID int64) ([]models.Message, error)
+	CountDocuments(ctx context.Context, userID int64) (int, error)
+	AddExchange(ctx context.Context, conversationID int64, userContent, assistantContent string) error
+}
+
 // Service processes chat messages.
 type Service struct {
-	builder *agent.Builder
-	store   *store.Store
+	builder AgentRunner
+	store   ConversationStore
 	cache   *cache.Cache
 	scanner guard.Scanner
 	log     *slog.Logger
 }
 
 // NewService wires the chat service dependencies.
-func NewService(b *agent.Builder, s *store.Store, c *cache.Cache, sc guard.Scanner, log *slog.Logger) *Service {
+func NewService(b AgentRunner, s ConversationStore, c *cache.Cache, sc guard.Scanner, log *slog.Logger) *Service {
 	return &Service{builder: b, store: s, cache: c, scanner: sc, log: log}
 }
+
+var (
+	_ AgentRunner       = (*agent.Builder)(nil)
+	_ ConversationStore = (*store.Store)(nil)
+)
 
 // Request describes one chat call.
 type Request struct {
@@ -40,6 +67,17 @@ type Request struct {
 
 // Process runs the full pipeline and returns the assistant's reply.
 func (s *Service) Process(ctx context.Context, req Request) (string, error) {
+	// 0. Ownership: the conversation must belong to the caller before its
+	// history is read or written. Fails closed if the check can't run.
+	if req.ConversationID != 0 {
+		if _, err := s.store.GetConversation(ctx, req.ConversationID, req.UserID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return "", ErrConversationNotFound
+			}
+			return "", fmt.Errorf("check conversation %d: %w", req.ConversationID, err)
+		}
+	}
+
 	// 1. Input guard: scan the user message before it reaches the model.
 	if res := s.scanner.ScanInput(req.Message); !res.OK {
 		s.log.Info("input rejected by guard", "user_id", req.UserID, "reason", res.Reason)
@@ -94,13 +132,15 @@ func (s *Service) Process(ctx context.Context, req Request) (string, error) {
 		return "I'm sorry, I can't provide that response.", nil
 	}
 
-	// 7. Persist to the conversation if one is active.
+	// 7. Persist to the conversation if one is active. Both messages are saved
+	// or neither is; a failure is returned, so the client knows the turn is not
+	// in the history and can resend it without creating duplicates.
 	if req.ConversationID != 0 {
-		if _, err := s.store.AddMessage(ctx, req.ConversationID, models.RoleUser, req.Message); err != nil {
-			s.log.Error("save user message failed", "error", err)
-		}
-		if _, err := s.store.AddMessage(ctx, req.ConversationID, models.RoleAssistant, response); err != nil {
-			s.log.Error("save assistant message failed", "error", err)
+		if err := s.store.AddExchange(ctx, req.ConversationID, req.Message, response); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return "", ErrConversationNotFound
+			}
+			return "", fmt.Errorf("save exchange to conversation %d: %w", req.ConversationID, err)
 		}
 	}
 

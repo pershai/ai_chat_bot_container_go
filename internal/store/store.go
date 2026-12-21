@@ -39,6 +39,11 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	return &Store{pool: pool}, nil
 }
 
+// Ping reports whether the database answers. /readyz calls it.
+func (s *Store) Ping(ctx context.Context) error {
+	return s.pool.Ping(ctx)
+}
+
 // Close releases all pooled connections.
 func (s *Store) Close() {
 	s.pool.Close()
@@ -53,6 +58,9 @@ CREATE TABLE IF NOT EXISTS users (
     hashed_password TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
+-- Usernames are unique regardless of letter case; lookups use lower(username).
+-- Fails if rows already differ only in case: resolve those before deploying.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (lower(username));
 
 CREATE TABLE IF NOT EXISTS conversations (
     id         BIGSERIAL PRIMARY KEY,

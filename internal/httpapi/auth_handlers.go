@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/pershai/ai_chat_bot_container_go/internal/auth"
+	"github.com/pershai/ai_chat_bot_container_go/internal/store"
 )
 
 type credentials struct {
@@ -25,9 +26,12 @@ func (api *API) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if _, err := api.auth.Register(r.Context(), body.Username, body.Password); err != nil {
-		// Most likely a duplicate username (unique constraint).
-		api.log.Info("register failed", "username", body.Username, "error", err)
-		writeError(w, http.StatusBadRequest, "Username already registered")
+		if errors.Is(err, store.ErrUsernameTaken) {
+			writeError(w, http.StatusConflict, "Username already registered")
+			return
+		}
+		api.log.Error("register failed", "username", body.Username, "error", err)
+		writeError(w, http.StatusInternalServerError, "registration failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "User registered successfully"})

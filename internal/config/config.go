@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -17,6 +18,9 @@ type Config struct {
 	// Server
 	AppHost string
 	AppPort int
+	// ChatTimeout bounds the processing of one /chat request: history,
+	// retrieval, the model call and saving the exchange.
+	ChatTimeout time.Duration
 
 	// Gemini (LLM + embeddings)
 	GeminiAPIKey       string
@@ -54,6 +58,7 @@ func Load() (*Config, error) {
 	c := &Config{
 		AppHost:              getenv("APP_HOST", "0.0.0.0"),
 		AppPort:              getenvInt("APP_PORT", 8000),
+		ChatTimeout:          getenvDuration("CHAT_TIMEOUT", 45*time.Second),
 		GeminiAPIKey:         os.Getenv("GEMINI_API_KEY"),
 		LLMModelName:         getenv("LLM_MODEL_NAME", "gemini-flash-lite-latest"),
 		EmbeddingModelName:   getenv("EMBEDDING_MODEL_NAME", "gemini-embedding-001"),
@@ -116,6 +121,17 @@ func getenvInt(key string, fallback int) int {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			return n
+		}
+	}
+	return fallback
+}
+
+// getenvDuration reads a Go duration such as "45s" or "2m". A value that does
+// not parse, or is not positive, gives the fallback.
+func getenvDuration(key string, fallback time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
 		}
 	}
 	return fallback

@@ -74,28 +74,38 @@ func (s *Store) DeleteConversation(ctx context.Context, id, userID int64) error 
 	return nil
 }
 
-// AddMessage appends a message to a conversation and bumps its updated_at.
-func (s *Store) AddMessage(ctx context.Context, conversationID int64, role, content string) (*models.Message, error) {
-	const insert = `INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3)
-	                RETURNING id, conversation_id, role, content, timestamp`
-	m := &models.Message{}
-	err := s.pool.QueryRow(ctx, insert, conversationID, role, content).
-		Scan(&m.ID, &m.ConversationID, &m.Role, &m.Content, &m.Timestamp)
-	if err != nil {
-		return nil, fmt.Errorf("add message: %w", err)
-	}
+// AddExchange saves a user message and the assistant's reply to a conversation
+// and bumps its updated_at, in one transaction: both messages are stored, or
+// neither is. Returns ErrNotFound if the conversation no longer exists.
+func (s *Store) AddExchange(ctx context.Context, conversationID int64, userContent, assistantContent string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Touch first: it locks the conversation row, so a concurrent delete
+		// either waits for this transaction or makes it see 0 rows.
+		const touch = `UPDATE conversations SET updated_at = now() WHERE id = $1`
+		tag, err := tx.Exec(ctx, touch, conversationID)
+		if err != nil {
+			return fmt.Errorf("touch conversation: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
 
-	const touch = `UPDATE conversations SET updated_at = now() WHERE id = $1`
-	if _, err := s.pool.Exec(ctx, touch, conversationID); err != nil {
-		return nil, fmt.Errorf("touch conversation: %w", err)
-	}
-	return m, nil
+		const insert = `INSERT INTO messages (conversation_id, role, content) VALUES ($1, $2, $3)`
+		if _, err := tx.Exec(ctx, insert, conversationID, models.RoleUser, userContent); err != nil {
+			return fmt.Errorf("add user message: %w", err)
+		}
+		if _, err := tx.Exec(ctx, insert, conversationID, models.RoleAssistant, assistantContent); err != nil {
+			return fmt.Errorf("add assistant message: %w", err)
+		}
+		return nil
+	})
 }
 
 // GetMessages returns all messages of a conversation ordered by time ascending.
+// Messages saved in one transaction share its now() timestamp, so id breaks the tie.
 func (s *Store) GetMessages(ctx context.Context, conversationID int64) ([]models.Message, error) {
 	const q = `SELECT id, conversation_id, role, content, timestamp
-	           FROM messages WHERE conversation_id = $1 ORDER BY timestamp ASC`
+	           FROM messages WHERE conversation_id = $1 ORDER BY timestamp ASC, id ASC`
 	rows, err := s.pool.Query(ctx, q, conversationID)
 	if err != nil {
 		return nil, fmt.Errorf("get messages: %w", err)

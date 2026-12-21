@@ -10,6 +10,7 @@ services:
     environment:
       APP_HOST: 0.0.0.0
       APP_PORT: "8000"
+      CHAT_TIMEOUT: ${CHAT_TIMEOUT:-45s}
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       LLM_MODEL_NAME: ${LLM_MODEL_NAME:-gemini-flash-lite-latest}
       EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-gemini-embedding-001}

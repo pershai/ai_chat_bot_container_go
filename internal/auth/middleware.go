@@ -48,7 +48,10 @@ func UserIDFromContext(ctx context.Context) (int64, bool) {
 
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
-	http.Error(w, `{"detail":"Could not validate credentials"}`, http.StatusUnauthorized)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = w.Write([]byte(`{"detail":"Could not validate credentials"}` + "\n"))
 }
 
 // Compile-time assertion that *store.Store satisfies UserStore.

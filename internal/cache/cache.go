@@ -4,9 +4,10 @@ package cache
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -27,15 +28,23 @@ func (c *Cache) Close() error {
 	return c.rdb.Close()
 }
 
+// Ping reports whether Redis answers. /readyz calls it.
+func (c *Cache) Ping(ctx context.Context) error {
+	return c.rdb.Ping(ctx).Err()
+}
+
 // Key builds a stable cache key from a prefix and arbitrary parts, hashed with
-// md5 to keep keys a fixed length regardless of input.
+// sha256 to keep keys a fixed length regardless of input. Each part is written
+// with its length, so parts can't run into each other: (1, "2x") and (12, "x")
+// give different keys, and one user is never served another user's entry.
 func Key(prefix string, parts ...any) string {
-	raw := prefix + ":"
+	h := sha256.New()
+	_, _ = io.WriteString(h, prefix)
 	for _, p := range parts {
-		raw += fmt.Sprint(p)
+		s := fmt.Sprint(p)
+		_, _ = fmt.Fprintf(h, ":%d:%s", len(s), s)
 	}
-	sum := md5.Sum([]byte(raw))
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Get returns the cached string value for key, or ("", false) if absent/error.
