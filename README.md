@@ -8,8 +8,8 @@ A production-oriented AI chatbot written in Go on top of
 
 - **Chat** — a MAF-Go agent (Gemini) driving each turn.
 - **RAG** — hybrid retrieval over Qdrant: vector search (Gemini embeddings) + BM25,
-  fused with Reciprocal Rank Fusion (RRF). Retrieval runs *before* the model and
-  the passages are injected into the prompt (pre-retrieval, not tool calling).
+  fused with Reciprocal Rank Fusion (RRF). The model reaches it through the
+  `search_knowledge_base` tool (at most 3 tool rounds per message).
 - **Guards** — native input/output scanning (token limit, prompt-injection
   heuristics, toxicity, refusal detection) behind a `Scanner` interface.
 - **Auth** — bcrypt passwords + JWT bearer tokens.
@@ -22,7 +22,7 @@ A production-oriented AI chatbot written in Go on top of
 | Concern | Implementation | Package |
 |---|---|---|
 | Agent | MAF-Go agent, `geminiprovider` | `internal/agent` |
-| LLM | Gemini (`gemini-flash-lite-latest`) via `google.golang.org/genai` | `internal/agent` |
+| LLM | Gemini (`gemini-flash-lite-latest`) via `google.golang.org/genai`, API `v1beta` | `internal/agent`, `internal/gemini` |
 | Embeddings | Gemini (`gemini-embedding-001`) | `internal/embeddings` |
 | Vector store | Qdrant (REST) | `internal/rag` |
 | Hybrid search | vector + BM25 + RRF | `internal/rag` |
@@ -51,10 +51,11 @@ Then open <http://localhost:8000> and register a user.
 | Method | Path | Auth | Body / Notes |
 |---|---|---|---|
 | GET | `/` | – | Web UI |
-| GET | `/healthz` | – | Health check |
-| POST | `/auth/register` | – | `{username, password}` |
+| GET | `/healthz` | – | Liveness: the process answers |
+| GET | `/readyz` | – | Readiness: 503 if Postgres is down; 200 `degraded` if Redis or Qdrant is |
+| POST | `/auth/register` | – | `{username, password}`; 409 if the name is taken (case-insensitive) |
 | POST | `/auth/login` | – | `{username, password}` → `{access_token}` |
-| POST | `/chat` | Bearer | `{message, conversation_id?}` |
+| POST | `/chat` | Bearer | `{message, conversation_id?}`; 404 for someone else's conversation, 504 after `CHAT_TIMEOUT` |
 | GET | `/conversations` | Bearer | `?skip=&limit=` |
 | POST | `/conversations` | Bearer | `{title}` |
 | GET | `/conversations/{id}` | Bearer | with messages |
@@ -62,7 +63,7 @@ Then open <http://localhost:8000> and register a user.
 
 ## Local development
 
-Requires **Go 1.25+** (MAF-Go's minimum).
+Requires **Go 1.27+** (the `go` directive in `go.mod`).
 
 ```bash
 go mod tidy
@@ -71,10 +72,20 @@ make test
 make lint
 ```
 
+Store integration tests run when `TEST_DATABASE_URL` points at a throwaway
+Postgres (they insert rows). The live Gemini check of the knowledge base tool
+costs a few model calls and runs only on request; run it after updating MAF-Go
+or genai:
+
+```bash
+GEMINI_LIVE_TEST=1 GEMINI_API_KEY=... go test -run TestLive ./internal/agent/
+```
+
 ## Configuration
 
 See [.env.example](.env.example). Required: `GEMINI_API_KEY`, `JWT_SECRET_KEY`,
-and a database (`DATABASE_URL` or the `POSTGRES_*` parts).
+and a database (`DATABASE_URL` or the `POSTGRES_*` parts). `CHAT_TIMEOUT`
+(default `45s`) bounds one `/chat` request.
 
 
 ## License

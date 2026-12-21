@@ -3,6 +3,9 @@ package rag
 // Document is a retrieved chunk of source text plus its stored metadata.
 // Payloads in Qdrant follow the shape { "page_content": ..., "metadata": {...} }.
 type Document struct {
+	// ID is the Qdrant point id as text: an unsigned integer or a UUID. It
+	// identifies the chunk when result lists are fused.
+	ID       string
 	Content  string
 	Metadata map[string]any
 }

@@ -1,10 +1,12 @@
 package rag
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/pershai/ai_chat_bot_container_go/internal/embeddings"
 )
@@ -15,21 +17,23 @@ const rrfK = 60
 // HybridSearch combines vector similarity with BM25 keyword search, fusing the
 // two rankings via Reciprocal Rank Fusion (RRF).
 type HybridSearch struct {
-	qdrant     *Qdrant
-	embedder   *embeddings.Client
-	bm25       *BM25
-	scrollSize int
-	log        *slog.Logger
+	qdrant   *Qdrant
+	embedder *embeddings.Client
+	bm25     *BM25
+	// scrollPageSize is the points per scroll request when loading the BM25
+	// corpus; the scroll pages through all of the user's documents.
+	scrollPageSize int
+	log            *slog.Logger
 }
 
 // NewHybridSearch wires the vector store and embedder together.
 func NewHybridSearch(qdrant *Qdrant, embedder *embeddings.Client, log *slog.Logger) *HybridSearch {
 	return &HybridSearch{
-		qdrant:     qdrant,
-		embedder:   embedder,
-		bm25:       NewBM25(),
-		scrollSize: 1000,
-		log:        log,
+		qdrant:         qdrant,
+		embedder:       embedder,
+		bm25:           NewBM25(),
+		scrollPageSize: 1000,
+		log:            log,
 	}
 }
 
@@ -44,7 +48,7 @@ func (h *HybridSearch) vectorSearch(ctx context.Context, query string, userID in
 
 // bm25Search fetches the user's documents and ranks them by BM25.
 func (h *HybridSearch) bm25Search(ctx context.Context, query string, userID int64, k int) ([]SearchResult, error) {
-	docs, err := h.qdrant.ScrollDocuments(ctx, userID, h.scrollSize)
+	docs, err := h.qdrant.ScrollDocuments(ctx, userID, h.scrollPageSize)
 	if err != nil {
 		return nil, fmt.Errorf("scroll documents: %w", err)
 	}
@@ -61,7 +65,7 @@ func reciprocalRankFusion(vectorResults, bm25Results []SearchResult, k int) []Se
 
 	accumulate := func(results []SearchResult) {
 		for _, r := range results {
-			id := docKey(r.Document.Content)
+			id := r.Document.ID
 			rrfScores[id] += 1.0 / float64(rrfK+r.Rank)
 			if _, ok := docMap[id]; !ok {
 				docMap[id] = r
@@ -79,7 +83,14 @@ func reciprocalRankFusion(vectorResults, bm25Results []SearchResult, k int) []Se
 	for id, score := range rrfScores {
 		sorted = append(sorted, kv{id, score})
 	}
-	sort.SliceStable(sorted, func(a, b int) bool { return sorted[a].score > sorted[b].score })
+	// Highest score first. Equal scores are ordered by ID (as text, not
+	// numerically), so the order does not depend on map iteration.
+	slices.SortFunc(sorted, func(a, b kv) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
+	})
 
 	if k > len(sorted) {
 		k = len(sorted)
@@ -95,14 +106,6 @@ func reciprocalRankFusion(vectorResults, bm25Results []SearchResult, k int) []Se
 		})
 	}
 	return out
-}
-
-// docKey uses a content prefix as a lightweight document identity.
-func docKey(content string) string {
-	if len(content) > 100 {
-		return content[:100]
-	}
-	return content
 }
 
 // Search runs the full hybrid pipeline. If useHybrid is false, only vector

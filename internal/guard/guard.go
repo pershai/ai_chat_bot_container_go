@@ -8,6 +8,7 @@ package guard
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -111,9 +112,11 @@ func approxTokens(s string) int {
 }
 
 // containsWord reports the first blocklisted word present as a whole word.
+// Words are runs of letters, digits and combining marks in any script; marks
+// stay inside the word, as in Devanagari vowel signs.
 func containsWord(text string, words []string) (string, bool) {
 	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9')
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
 	})
 	set := make(map[string]struct{}, len(fields))
 	for _, f := range fields {

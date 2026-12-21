@@ -29,6 +29,20 @@ func NewQdrant(baseURL, apiKey, collection string) *Qdrant {
 	}
 }
 
+// Ping reports whether Qdrant answers and the collection exists, that is,
+// whether RAG search can run. /readyz calls it.
+func (q *Qdrant) Ping(ctx context.Context) error {
+	resp, err := q.do(ctx, http.MethodGet, "/collections/"+q.collection, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return q.errFrom("get collection", resp)
+	}
+	return nil
+}
+
 // userFilter builds a Qdrant filter restricting results to one user's documents.
 func userFilter(userID int64) map[string]any {
 	return map[string]any{
@@ -68,8 +82,9 @@ func (q *Qdrant) EnsureCollection(ctx context.Context, dim int) error {
 
 // qdrantHit models a single search/scroll result point.
 type qdrantHit struct {
-	Score   float64        `json:"score"`
-	Payload map[string]any `json:"payload"`
+	ID      json.RawMessage `json:"id"`
+	Score   float64         `json:"score"`
+	Payload map[string]any  `json:"payload"`
 }
 
 // Search performs vector similarity search restricted to userID.
@@ -99,7 +114,7 @@ func (q *Qdrant) Search(ctx context.Context, vector []float32, userID int64, k i
 	results := make([]SearchResult, 0, len(parsed.Result))
 	for i, hit := range parsed.Result {
 		results = append(results, SearchResult{
-			Document: docFromPayload(hit.Payload),
+			Document: docFromPoint(hit),
 			Score:    hit.Score,
 			Rank:     i + 1,
 			Source:   "vector",
@@ -108,47 +123,82 @@ func (q *Qdrant) Search(ctx context.Context, vector []float32, userID int64, k i
 	return results, nil
 }
 
-// ScrollDocuments fetches up to limit documents for a user (used to build the
-// BM25 index). Qdrant scroll returns points in an arbitrary but stable order.
-func (q *Qdrant) ScrollDocuments(ctx context.Context, userID int64, limit int) ([]Document, error) {
+// ScrollDocuments fetches all of a user's documents (used to build the BM25
+// index), pageSize points per request. It follows next_page_offset until
+// Qdrant reports the last page; an error on any page fails the whole scroll.
+func (q *Qdrant) ScrollDocuments(ctx context.Context, userID int64, pageSize int) ([]Document, error) {
+	var docs []Document
+	var offset json.RawMessage
+	for {
+		page, next, err := q.scrollPage(ctx, userID, pageSize, offset)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, page...)
+		if len(next) == 0 || string(next) == "null" {
+			return docs, nil
+		}
+		offset = next
+	}
+}
+
+// scrollPage fetches one page of a user's documents, starting at the point id
+// offset (nil for the first page). It returns the documents and the
+// next_page_offset Qdrant reports, which is null after the last page.
+func (q *Qdrant) scrollPage(ctx context.Context, userID int64, pageSize int, offset json.RawMessage) ([]Document, json.RawMessage, error) {
 	body := map[string]any{
 		"filter":       userFilter(userID),
-		"limit":        limit,
+		"limit":        pageSize,
 		"with_payload": true,
+	}
+	if offset != nil {
+		body["offset"] = offset
 	}
 	resp, err := q.do(ctx, http.MethodPost, "/collections/"+q.collection+"/points/scroll", body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return nil, q.errFrom("scroll", resp)
+		return nil, nil, q.errFrom("scroll", resp)
 	}
 
 	var parsed struct {
 		Result struct {
-			Points []qdrantHit `json:"points"`
+			Points         []qdrantHit     `json:"points"`
+			NextPageOffset json.RawMessage `json:"next_page_offset"`
 		} `json:"result"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("decode scroll response: %w", err)
+		return nil, nil, fmt.Errorf("decode scroll response: %w", err)
 	}
 
 	docs := make([]Document, 0, len(parsed.Result.Points))
 	for _, p := range parsed.Result.Points {
-		docs = append(docs, docFromPayload(p.Payload))
+		docs = append(docs, docFromPoint(p))
 	}
-	return docs, nil
+	return docs, parsed.Result.NextPageOffset, nil
 }
 
-// docFromPayload extracts a Document from a Qdrant point payload.
-func docFromPayload(payload map[string]any) Document {
-	content, _ := payload["page_content"].(string)
-	meta, _ := payload["metadata"].(map[string]any)
+// docFromPoint extracts a Document from a Qdrant point: its id and payload.
+func docFromPoint(p qdrantHit) Document {
+	content, _ := p.Payload["page_content"].(string)
+	meta, _ := p.Payload["metadata"].(map[string]any)
 	if meta == nil {
 		meta = map[string]any{}
 	}
-	return Document{Content: content, Metadata: meta}
+	return Document{ID: pointID(p.ID), Content: content, Metadata: meta}
+}
+
+// pointID renders a Qdrant point id, an unsigned integer or a UUID string, as
+// text. It reads the raw JSON so that integers above 2^53 are not rounded, as
+// they would be when decoded into a float64.
+func pointID(raw json.RawMessage) string {
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	return string(raw)
 }
 
 // do issues an HTTP request against the Qdrant base URL with optional JSON body.

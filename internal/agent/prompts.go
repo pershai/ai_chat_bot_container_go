@@ -58,13 +58,14 @@ Please be concise, accurate, and helpful in your responses.`
 
 const retrievalStrict = `How to use the knowledge base:
 
-- When a message includes a section titled "Relevant information from the user's knowledge base", treat those passages as your primary source and cite the [Source: ...] filename you used.
-- If the question clearly depends on the user's documents but no such section is provided, reply that you couldn't find the information in their knowledge base.
+- For any question that may depend on the user's documents, call ` + searchToolName + ` first, with a short search query.
+- Answer such questions from the passages it returns, and cite the filename of each passage you use as [Source: filename].
+- If it returns no relevant passages, reply that you couldn't find the information in their knowledge base.
 - Otherwise answer normally and helpfully.`
 
 const retrievalFlexible = `How to use the knowledge base:
 
-- When a message includes a section titled "Relevant information from the user's knowledge base", use it as a source where helpful and cite the [Source: ...] filename.
+- When a question may relate to the user's documents, call ` + searchToolName + ` and use the passages it returns where helpful, citing the filename as [Source: filename].
 - Use your general knowledge to answer everything else. Be helpful and concise.`
 
 // personality maps a personality key to a tone instruction.

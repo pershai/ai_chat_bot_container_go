@@ -4,10 +4,11 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // BM25 is a keyword ranking function over an in-memory corpus. It uses the
-// standard parameters (k1=1.5, b=0.75) with simple whitespace tokenization.
+// standard parameters (k1=1.5, b=0.75); see tokenize for how text is split.
 type BM25 struct {
 	k1 float64
 	b  float64
@@ -16,8 +17,12 @@ type BM25 struct {
 // NewBM25 returns a BM25 scorer with standard parameters.
 func NewBM25() *BM25 { return &BM25{k1: 1.5, b: 0.75} }
 
+// tokenize lowercases text and splits it on every rune that is neither a
+// letter nor a digit, so "timeout," and "timeout" are the same term.
 func tokenize(text string) []string {
-	return strings.Fields(strings.ToLower(text))
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
 }
 
 // Search ranks documents against the query and returns the top-k results.
@@ -91,12 +96,17 @@ func (m *BM25) Search(query string, docs []Document, k int) []SearchResult {
 	}
 
 	results := make([]SearchResult, 0, k)
-	for rank := 0; rank < k; rank++ {
-		s := scores[rank]
+	for _, s := range scores[:k] {
+		// A document with no query term scores 0. It is not a match, and
+		// listing it would earn it RRF credit. Scores are sorted descending,
+		// so the rest score 0 as well.
+		if s.score <= 0 {
+			break
+		}
 		results = append(results, SearchResult{
 			Document: docs[s.idx],
 			Score:    s.score,
-			Rank:     rank + 1,
+			Rank:     len(results) + 1,
 			Source:   "bm25",
 		})
 	}
